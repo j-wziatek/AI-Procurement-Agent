@@ -1,0 +1,108 @@
+# AI Procurement Agent
+
+Lokalny serwer MCP do obsługi przetargów w Claude Desktop. Wymaga Pythona 3.11. Ścieżki bazy i dokumentów są liczone od położenia projektu. Na Windows użyj lokalnego katalogu umożliwiającego zmianę nazwy pliku w katalogu docelowym. Poza Windows zapis PDF wymaga systemu plików obsługującego dowiązania twarde.
+
+## Instalacja w Windows
+
+1. W Anaconda Prompt przejdź do katalogu projektu. Włącz swoje środowisko lub utwórz je poleceniem `conda create -n procurement-agent python=3.11`.
+2. Uruchom kolejno:
+
+   ```bat
+   conda activate procurement-agent
+   python -m pip install -r requirements.txt
+   python -B database\init_db.py
+   python -B -m unittest discover -s tests -v
+   where python
+   ```
+
+3. W Claude Desktop otwórz **Settings → Developer → Edit Config**. Jeżeli serwer już wskazuje na ten sam plik `src/server.py`, zachowaj jego konfigurację. W innym przypadku scal poniższy wpis z bieżącym `mcpServers` i użyj ścieżki do Pythona z aktywnego środowiska.
+
+   ```json
+   {
+     "mcpServers": {
+       "procurement-agent": {
+         "command": "C:/ścieżka/do/anaconda3/envs/procurement-agent/python.exe",
+         "args": ["-B", "C:/AI-Procurement-Agent/src/server.py"]
+       }
+     }
+   }
+   ```
+
+4. Zamknij Claude Desktop całkowicie i uruchom ponownie. W nowej rozmowie wpisz „Pokaż aktywne przetargi”. [Instrukcja Anthropic dotycząca lokalnych serwerów MCP](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop).
+
+## Testy od pustej bazy
+
+Po inicjalizacji nowa baza ma strukturę tabel i zero rekordów. W Claude polecenie „Pokaż aktywne przetargi” powinno zwrócić pustą listę. Po utworzeniu pierwszego przetargu sprawdź, czy powstał rekord oraz folder `tenders/PRZ-001`.
+
+Testy automatyczne tworzą dane w katalogach tymczasowych. Opcjonalne polecenie `python -B database/seed.py` wypełnia bieżącą bazę danymi demo. Uruchom je tylko wtedy, gdy chcesz wprowadzić przykładowe przetargi i dostawców. Dostawcę można dodać w rozmowie z Claude przed importem PDF.
+
+## Nowy przetarg
+
+Wpisz „Nowy przetarg”. Claude dopyta o nazwę, opis, wymagania i kryteria. Daty są opcjonalne i mają format RRRR-MM-DD. Po podsumowaniu napisz „Potwierdzam zapis”. Serwer przydzieli identyfikator i utworzy katalog `tenders/<ID>`. W razie potrzeby wpisz „Użyj narzędzia start_new_tender i rozpocznij dialog”. Zapis ma dodatkowy warunek potwierdzenia w narzędziu. Flaga narzędzia opiera się na tym, że Claude poprawnie odczyta zgodę użytkownika.
+
+Standardowy Claude Desktop nie dodaje przycisku „Nowy przetarg” po rejestracji MCP. Własny przycisk wymaga dodatkowego interfejsu. Ten wariant formularza działa w rozmowie.
+
+Przetarg aktywny ma status `OPEN`, a dzisiejsza data lokalna mieści się w podanym przedziale, łącznie z jego granicami. Pusta data oznacza otwarty koniec przedziału. Katalog starszego przetargu powstaje przy jego pierwszym imporcie, jeśli go brakuje.
+
+## Statusy i notatki
+
+W rozmowie możesz poprosić o zamknięcie przetargu, oznaczenie oferty jako
+przyjętej lub dopisanie notatki. Claude podaje rekord i treść zmiany do
+potwierdzenia. Notatka jest dopisywana z datą i widoczna w szczegółach.
+
+Statusy przetargu to `OPEN`, `IN_REVIEW`, `CLOSED` i `CANCELLED`.
+Statusy oferty to `NEW`, `IN_REVIEW`, `SHORTLISTED`, `ACCEPTED`,
+`REJECTED` i `WITHDRAWN`. Status przetargu i statusy jego ofert są ustawiane
+osobno. Lista aktywnych przetargów pokazuje przetargi `OPEN` w swoim zakresie dat.
+
+## Szczegóły oferty
+
+Wpisz „Szczegóły oferty 1”, używając identyfikatora oferty z listy ofert danego przetargu. Narzędzie zwraca dane handlowe, dostawcę i listę powiązanych dokumentów.
+
+## Porównywanie i symulacje
+
+W Claude wpisz „Porównaj oferty dla PRZ-001”. Tabela oceny obowiązuje wszystkie
+oferty danego przetargu. Każdy wiersz powinien zawierać kryterium, wagę i regułę.
+
+| Kryterium | Waga | Reguła | Dane potrzebne do oceny |
+|---|---:|---|---|
+| Cena porównywalna | 50% | Najniższa cena / cena oferty × 100 | Ceny na wspólnej podstawie |
+| Kompletność | 20% | 100 − 25 punktów za każdy brak, minimum 0 | Lista i liczba braków |
+| Termin dostawy | 30% | Przykładowo 100 pkt do 14 dni, 50 pkt do 21 dni, dalej 0 pkt | Termin z oferty |
+
+To przykład pełnego zestawu. Wagi robocze 35/15/10/10/10 sumują się do
+80% i dają wynik roboczy. Ranking wymaga potwierdzonych wag sumujących
+się do 100% oraz kompletnych ocen ofert uwzględnianych w rankingu. Brak danych
+jest zwracany osobno od rzeczywistej oceny 0, razem ze wskazaniem pokrycia wagami.
+
+W nowym przetargu szczegółową tabelę można zapisać pod kluczem `scoring` w
+`criteria`. Każdy wiersz zawiera `key`, `weight` i `method`, a metoda
+`manual` wymaga pola `rule` opisującego skalę. Metody automatyczne to
+`lowest_price_ratio`, `completeness` i `cost_breakdown`. Cena wymaga pola
+`comparison_basis` z opisem wspólnego zakresu, okresu, waluty i jednostki.
+Dotychczasowe mapy nazw i wag są nadal czytane. Reguły dla nich można
+przekazać w potwierdzonym scenariuszu, zachowując istniejące wagi.
+
+Claude odczytuje dokumenty, podaje źródło oceny i przekazuje dane do
+`compare_offers`. Dla reguł własnych podaje udokumentowaną ocenę cząstkową
+0–100. Serwer wylicza wynik ważony, podaje rozbicie i ustala ranking.
+Polecenie „Przelicz z wagą ceny 60% i terminu 40%” uruchamia scenariusz
+bez zapisywania wag lub wyników w bazie.
+
+## Import PDF
+
+1. Włóż plik do `PDF_in` i wpisz np. „Zaimportuj oferta.pdf do PRZ-001 od dostawcy TechPol”.
+2. Sprawdź podsumowanie przypisania i danych handlowych, następnie potwierdź. Jeśli dostawcy brakuje w bazie, Claude może po osobnym potwierdzeniu dodać go z rozmowy lub odczytanej oferty. Wymagana jest nazwa, pozostałe dane są opcjonalne. Jeśli jest kilka ofert dla tej samej pary przetarg–dostawca, wybierz wskazany identyfikator. Przy jednej ofercie dokument zostanie do niej dołączony, a przy braku ofert powstanie nowa.
+3. Po zapisie PDF znika z `PDF_in` i trafia pod oryginalną nazwą do `tenders/<ID>`. Inny plik o tej samej nazwie zatrzymuje import. Identyczny PDF nie utworzy kolejnego wpisu, a próba przypisania go do innej oferty zwróci błąd.
+
+Kwotę podaj w najmniejszych jednostkach, jeżeli są znane. Walutę można wpisać w formie z oferty. Import zapisuje ją tymczasowo w metadanych JSON, a lista ofert pokazuje ją w polu waluty. Skan bez warstwy tekstowej trzeba zweryfikować ręcznie.
+
+## Baza i kopia
+
+`database/schema.sql` zawiera aktualny schemat bazy. Polecenie
+`python -B database/init_db.py` tworzy pustą bazę, a kolejne uruchomienia
+sprawdzają jej stan. Ścieżki nowych dokumentów są względne wobec projektu.
+Gdy przenosisz projekt razem z danymi, zamknij Claude i zabezpiecz razem
+bazę, katalog `tenders` i katalog `PDF_in`.
+
+Plik PDF jest zapisywany pod oryginalną nazwą przed zatwierdzeniem bazy. Po zatwierdzeniu źródło jest usuwane z PDF_in. Jeżeli usunięcie się nie uda, wynik importu wskazuje pliki do posprzątania. Ponowienie tego samego importu ponawia sprzątanie skrzynki. Po przerwaniu procesu może zostać plik tymczasowy `.part` lub kompletna kopia bez wpisu w bazie. Powtórzenie importu wykorzysta kompletną kopię o prawidłowej sumie. Przerwany zapis nowego przetargu może zostawić pusty katalog. Następna operacja pominie zajęty identyfikator. Pliki bazowe i dane lokalne są wykluczone z Git zgodnie z `.gitignore`. Polecenie `git init` utworzy repozytorium po rozpakowaniu projektu.
