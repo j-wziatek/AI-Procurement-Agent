@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.vscode/
+database/*.db
+database/*.db-*
+database/*.sqlite*
+PDF_in/
+tenders/
+.procurement-backups/
+claude_desktop_config.json
