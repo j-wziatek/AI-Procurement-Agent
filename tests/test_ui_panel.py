@@ -46,6 +46,14 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(start["view"], "new_tender")
         self.assertIn("create_tender", start["instructions"])
 
+    def test_instructions_open_panel_first(self):
+        instructions = server.mcp.instructions
+        self.assertTrue(instructions.startswith(server.UI_WORKFLOW))
+        for tool in ("start_new_tender", "open_panel", "open_tender"):
+            self.assertIn(tool, server.UI_WORKFLOW)
+        # The fallback must not send Claude back to the panel tool
+        self.assertNotIn("start_new_tender", server.start_new_tender()["instructions"])
+
     def test_form_payload_is_saved_and_comparable(self):
         scoring = [
             {"key": "Cena", "weight": 60, "method": "lowest_price_ratio",

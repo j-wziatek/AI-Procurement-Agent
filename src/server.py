@@ -15,6 +15,16 @@ else:
     import pdf_reader
 
 
+# Open the panel first so the user sees the form instead of a chat-only dialog
+UI_WORKFLOW = (
+    "Zawsze zaczynaj od panelu. Gdy użytkownik napisze Nowy przetarg, "
+    "najpierw wywołaj start_new_tender, zanim o cokolwiek zapytasz. "
+    "Gdy napisze Panel, Start, Menu lub Przetargi albo zaczyna pracę bez "
+    "konkretnej prośby, wywołaj open_panel. Gdy prosi o otwarcie przetargu, "
+    "wywołaj open_tender. Jeśli narzędzia panelu nie są załadowane, najpierw je "
+    "załaduj. Dialog w rozmowie prowadź tylko wtedy, gdy panel się nie wyświetla "
+    "lub użytkownik woli podać dane w czacie."
+)
 # Guide Claude through confirmation before calling write tools
 TENDER_WORKFLOW = (
     "Gdy użytkownik napisze Nowy przetarg, poproś o brakujące dane: nazwę, opis, "
@@ -74,14 +84,14 @@ UPDATE_WORKFLOW = (
 )
 mcp = FastMCP(
     "AI Procurement Agent",
-    instructions=f"{TENDER_WORKFLOW} {IMPORT_WORKFLOW} {COMPARISON_WORKFLOW} {UPDATE_WORKFLOW}",
+    instructions=f"{UI_WORKFLOW} {TENDER_WORKFLOW} {IMPORT_WORKFLOW} {COMPARISON_WORKFLOW} {UPDATE_WORKFLOW}",
 )
 
 
 @mcp.prompt()
 def nowy_przetarg() -> str:
     """Rozpocznij rozmowę o utworzeniu przetargu."""
-    return TENDER_WORKFLOW
+    return f"Najpierw wywołaj start_new_tender, aby pokazać formularz. {TENDER_WORKFLOW}"
 
 
 # Interactive panel rendered by hosts that support MCP Apps
