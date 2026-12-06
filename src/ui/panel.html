@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel przetargów</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f1e1d; --muted: #6b6a68; --line: #e4e2dc;
+    --card: #f7f6f3; --accent: #c96442; --accent-fg: #ffffff;
+    --ok: #2f7d4f; --warn: #b3541e; --chip: #ece9e2;
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #262624; --fg: #f0eee6; --muted: #a8a59c; --line: #3d3c38;
+    --card: #30302d; --accent: #d97757; --accent-fg: #1f1e1d;
+    --ok: #6fbf8e; --warn: #e39a6b; --chip: #3a3935;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { padding: 16px; max-width: 760px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 18px 0 8px; }
+  p.sub { margin: 0 0 14px; color: var(--muted); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+  .tile { text-align: left; padding: 14px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--card); color: var(--fg); cursor: pointer; font: inherit; }
+  .tile:hover { border-color: var(--accent); }
+  .tile b { display: block; font-size: 15px; margin-bottom: 2px; }
+  .tile span { color: var(--muted); font-size: 12.5px; }
+  .tile .count { float: right; font-size: 18px; font-weight: 600; color: var(--accent); }
+  button { font: inherit; cursor: pointer; }
+  .btn { padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--card); color: var(--fg); }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+  .btn.small { padding: 3px 9px; font-size: 12.5px; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .link { background: none; border: 0; color: var(--accent); padding: 0; }
+  .bar { display: flex; gap: 8px; align-items: center; margin-top: 16px; flex-wrap: wrap; }
+  .spacer { flex: 1; }
+  label { display: block; font-weight: 600; font-size: 13px; margin: 12px 0 4px; }
+  label small { font-weight: 400; color: var(--muted); }
+  input, textarea, select { width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--fg); font: inherit; }
+  textarea { min-height: 64px; resize: vertical; }
+  input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  td input, td select, td textarea { padding: 5px 7px; }
+  td.num, th.num { text-align: right; }
+  .crit { border: 1px solid var(--line); border-radius: 9px; padding: 10px; margin-top: 8px; background: var(--card); }
+  .crit-head { display: grid; grid-template-columns: 1fr 90px 1.3fr 28px; gap: 8px; align-items: center; }
+  .crit .extra { margin-top: 8px; }
+  .x { background: none; border: 0; color: var(--muted); font-size: 18px; line-height: 1; }
+  .x:hover { color: var(--warn); }
+  .sum { font-weight: 600; }
+  .sum.ok { color: var(--ok); } .sum.bad { color: var(--warn); }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 99px; background: var(--chip); font-size: 12px; }
+  .chip.OPEN { color: var(--ok); }
+  .msg { padding: 9px 12px; border-radius: 8px; margin-top: 12px; }
+  .msg.err { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+  .msg.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+  .muted { color: var(--muted); }
+  .review dt { color: var(--muted); font-size: 12.5px; margin-top: 8px; }
+  .review dd { margin: 2px 0 0; }
+  tr.winner td { background: color-mix(in srgb, var(--ok) 10%, transparent); }
+  td .pts { font-weight: 600; }
+  td .raw { display: block; font-size: 11.5px; color: var(--muted); }
+  .scroll { overflow-x: auto; }
+  .medal { font-weight: 700; color: var(--accent); }
+  .comment { font-size: 12.5px; margin-top: 4px; }
+  .empty { padding: 14px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: 9px; }
+</style>
+</head>
+<body>
+<main id="app"><p class="muted">Ładowanie panelu…</p></main>
+<script>
+"use strict";
+
+/* ---------- MCP Apps bridge: JSON-RPC 2.0 over postMessage ---------- */
+const bridge = (() => {
+  let nextId = 1;
+  const pending = new Map();
+  const handlers = {};
+  function send(message) { window.parent.postMessage(message, "*"); }
+  function request(method, params) {
+    const id = nextId++;
+    send({ jsonrpc: "2.0", id, method, params });
+    return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+  }
+  function notify(method, params) { send({ jsonrpc: "2.0", method, params }); }
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.id !== undefined && !msg.method) {
+      const entry = pending.get(msg.id);
+      if (!entry) return;
+      pending.delete(msg.id);
+      if (msg.error) entry.reject(new Error(msg.error.message || "Błąd hosta"));
+      else entry.resolve(msg.result);
+      return;
+    }
+    if (msg.method) {
+      const handler = handlers[msg.method];
+      const result = handler ? handler(msg.params || {}) : undefined;
+      if (msg.id !== undefined) send({ jsonrpc: "2.0", id: msg.id, result: result || {} });
+    }
+  });
+  return { request, notify, on: (method, fn) => { handlers[method] = fn; } };
+})();
+
+function resultData(result) {
+  const text = (result && result.content || []).filter(c => c.type === "text").map(c => c.text).join("\n");
+  if (!result || result.isError) throw new Error(text.replace(/^Error executing tool \w+:\s*/, "") || "Narzędzie zwróciło błąd.");
+  let data = result.structuredContent;
+  if (data === undefined) { try { data = JSON.parse(text); } catch { data = text; } }
+  if (data && typeof data === "object" && !Array.isArray(data)
+      && Object.keys(data).length === 1 && "result" in data) data = data.result;
+  return data;
+}
+
+async function callTool(name, args) {
+  return resultData(await bridge.request("tools/call", { name, arguments: args || {} }));
+}
+
+async function sendToChat(text) {
+  await bridge.request("ui/message", { role: "user", content: [{ type: "text", text }] });
+}
+
+function tellModel(text) {
+  bridge.request("ui/update-model-context", { content: [{ type: "text", text }] }).catch(() => {});
+}
+
+/* ---------- tiny DOM helper (always textContent, never innerHTML) ---------- */
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key === "class") node.className = value;
+    else if (key === "value") node.value = value;
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+const app = document.getElementById("app");
+function render(...nodes) { app.replaceChildren(...nodes.filter(node => node !== null && node !== undefined && node !== false)); }
+function backBar(...extra) {
+  return el("div", { class: "bar" }, el("button", { class: "btn", onclick: showHome }, "← Panel"), ...extra);
+}
+function errorBox(error) { return el("div", { class: "msg err" }, String(error.message || error)); }
+
+/* ---------- views ---------- */
+const STATUS_LABEL = { OPEN: "otwarty", IN_REVIEW: "w ocenie", CLOSED: "zamknięty", CANCELLED: "anulowany" };
+
+async function showHome() {
+  render(el("p", { class: "muted" }, "Ładowanie…"));
+  let s = {};
+  try {
+    const [tenders, active, suppliers, pdfs] = await Promise.all([
+      callTool("list_tenders"), callTool("list_active_tenders"),
+      callTool("list_suppliers"), callTool("list_incoming_pdfs"),
+    ]);
+    s = { tenders: tenders.length, active: active.length, suppliers: suppliers.length, pdfs: pdfs.length };
+  } catch (error) {
+    render(el("h1", {}, "Panel przetargów"), errorBox(error));
+    return;
+  }
+  const tile = (title, desc, count, onclick) =>
+    el("button", { class: "tile", onclick },
+      count !== null ? el("span", { class: "count" }, count) : null,
+      el("b", {}, title), el("span", {}, desc));
+  render(
+    el("h1", {}, "Panel przetargów"),
+    el("p", { class: "sub" }, "Wybierz, co chcesz zrobić."),
+    el("div", { class: "tiles" },
+      tile("Nowy przetarg", "Formularz: nazwa, wymagania, kryteria", null, () => showTenderForm()),
+      tile("Przetargi", `${s.active} aktywnych z ${s.tenders}`, s.tenders, showTenders),
+      tile("Import ofert", "Pliki PDF czekające w PDF_in", s.pdfs, showImport),
+      tile("Dostawcy", "Lista dostawców w bazie", s.suppliers, showSuppliers),
+      tile("Wyniki porównań", "Zapisane rankingi przetargów", null, showResultsList),
+    ),
+  );
+}
+
+async function showTenders() {
+  render(el("h1", {}, "Przetargi"), el("p", { class: "muted" }, "Ładowanie…"));
+  let tenders;
+  try { tenders = await callTool("list_tenders"); }
+  catch (error) { render(el("h1", {}, "Przetargi"), errorBox(error), backBar()); return; }
+  const status = el("div");
+  const rows = tenders.map(t => el("tr", {},
+    el("td", {}, el("b", {}, t.tender_id)),
+    el("td", {}, t.name, t.closes_on ? el("div", { class: "muted" }, `do ${t.closes_on}`) : null),
+    el("td", {}, el("span", { class: `chip ${t.status}` }, STATUS_LABEL[t.status] || t.status)),
+    el("td", { class: "num" },
+      el("button", { class: "btn small", onclick: () => showTender(t.tender_id) }, "Otwórz"), " ",
+      el("button", { class: "btn small", onclick: () => chat(`Porównaj oferty dla ${t.tender_id}`, status) }, "Porównaj")),
+  ));
+  render(
+    el("h1", {}, "Przetargi"),
+    tenders.length
+      ? el("table", {}, el("tr", {}, el("th", {}, "ID"), el("th", {}, "Nazwa"), el("th", {}, "Status"), el("th", {})), rows)
+      : el("div", { class: "empty" }, "Brak przetargów. Utwórz pierwszy."),
+    status,
+    backBar(el("span", { class: "spacer" }), el("button", { class: "btn primary", onclick: () => showTenderForm() }, "+ Nowy przetarg")),
+  );
+}
+
+function criteriaRows(criteria) {
+  // Detailed scoring table, or the older map of criterion names to weights
+  if (criteria && Array.isArray(criteria.scoring)) return criteria.scoring;
+  return Object.entries(criteria || {}).filter(([key]) => key !== "regula_punktacji")
+    .map(([key, weight]) => ({ key, weight: parseFloat(String(weight).replace(",", ".")), method: "manual", rule: "" }));
+}
+
+function ruleText(c) {
+  if (c.method === "manual") return c.rule || "— brak opisanej skali —";
+  if (c.method === "lowest_price_ratio") return `${METHODS[c.method]} (${c.comparison_basis || "brak podstawy porównania"})`;
+  return METHODS[c.method] || c.method;
+}
+
+async function showTender(tenderId, flash) {
+  render(el("h1", {}, tenderId), el("p", { class: "muted" }, "Ładowanie…"));
+  let t, offers;
+  try { [t, offers] = await Promise.all([callTool("get_tender", { tender_id: tenderId }), callTool("list_offers", { tender_id: tenderId })]); }
+  catch (error) { render(el("h1", {}, tenderId), errorBox(error), backBar()); return; }
+  if (t.error) { render(el("h1", {}, tenderId), errorBox(new Error(t.error)), backBar()); return; }
+  const status = el("div");
+  const editable = ["OPEN", "IN_REVIEW"].includes(t.status);
+  const rows = criteriaRows(t.criteria);
+  render(
+    el("h1", {}, `${t.tender_id}: ${t.name}`),
+    el("p", { class: "sub" }, el("span", { class: `chip ${t.status}` }, STATUS_LABEL[t.status] || t.status),
+      `  ·  ${t.opens_on || "bez daty"} → ${t.closes_on || "bez daty"}  ·  ofert: ${offers.length}`),
+    flash ? el("div", { class: "msg ok" }, flash) : null,
+    el("dl", { class: "review" },
+      el("dt", {}, "Opis"), el("dd", {}, t.description || "—"),
+      el("dt", {}, "Wymagania"),
+      el("dd", {}, Object.keys(t.requirements || {}).length
+        ? el("table", {}, Object.entries(t.requirements).map(([k, v]) => el("tr", {}, el("td", {}, k), el("td", {}, typeof v === "object" ? JSON.stringify(v) : String(v)))))
+        : "—"),
+      el("dt", {}, "Kryteria oceny"),
+      el("dd", {}, el("table", {},
+        el("tr", {}, el("th", {}, "Kryterium"), el("th", { class: "num" }, "Waga"), el("th", {}, "Reguła")),
+        rows.map(c => el("tr", {}, el("td", {}, c.key), el("td", { class: "num" }, `${fmt(Number(c.weight) || 0)}%`), el("td", {}, ruleText(c)))))),
+      t.notes ? el("dt", {}, "Notatki") : null,
+      t.notes ? el("dd", { style: "white-space:pre-wrap" }, t.notes) : null),
+    status,
+    el("div", { class: "bar" },
+      el("button", { class: "btn", onclick: showTenders }, "← Przetargi"),
+      el("span", { class: "spacer" }),
+      el("button", { class: "btn", onclick: () => showOffers(t) }, `Oferty (${offers.length})`),
+      el("button", { class: "btn", disabled: !offers.length, onclick: () => chat(`Porównaj oferty dla ${t.tender_id}`, status) }, "Porównaj"),
+      el("button", { class: "btn", onclick: () => showResults(t.tender_id) }, "Wyniki porównania"),
+      el("button", { class: "btn primary", disabled: !editable, title: editable ? null : "Edycja tylko dla statusu OPEN i IN_REVIEW",
+        onclick: () => { draft = draftFromTender(t); showTenderForm(true); } }, "Edytuj")),
+  );
+}
+
+function money(offer) {
+  if (offer.amount_minor === null || offer.amount_minor === undefined) return "—";
+  const value = (offer.amount_minor / 100).toLocaleString("pl-PL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${value} ${offer.currency || ""}`.trim();
+}
+
+async function showOffers(tender) {
+  render(el("h1", {}, `${tender.tender_id}: oferty`), el("p", { class: "muted" }, "Ładowanie…"));
+  let offers;
+  try { offers = await callTool("list_offers", { tender_id: tender.tender_id }); }
+  catch (error) { render(el("h1", {}, tender.tender_id), errorBox(error), backBar()); return; }
+  const status = el("div");
+  render(
+    el("h1", {}, `${tender.tender_id}: ${tender.name}`),
+    el("p", { class: "sub" }, `Ofert: ${offers.length}`),
+    offers.length
+      ? el("table", {},
+          el("tr", {}, el("th", {}, "#"), el("th", {}, "Dostawca"), el("th", { class: "num" }, "Cena"),
+            el("th", { class: "num" }, "Dostawa"), el("th", { class: "num" }, "Gwarancja"), el("th", {}, "Status")),
+          offers.map(o => el("tr", {},
+            el("td", {}, o.offer_id), el("td", {}, o.supplier_name),
+            el("td", { class: "num" }, money(o)),
+            el("td", { class: "num" }, o.delivery_days ?? "—", o.delivery_days != null ? " dni" : ""),
+            el("td", { class: "num" }, o.warranty_months ?? "—", o.warranty_months != null ? " mies." : ""),
+            el("td", {}, el("span", { class: "chip" }, o.status)))))
+      : el("div", { class: "empty" }, "Brak ofert. Wrzuć PDF do PDF_in i użyj „Import ofert”."),
+    status,
+    el("div", { class: "bar" },
+      el("button", { class: "btn", onclick: () => showTender(tender.tender_id) }, "← Przetarg"),
+      el("span", { class: "spacer" }),
+      el("button", { class: "btn primary", disabled: !offers.length,
+        onclick: () => chat(`Porównaj oferty dla ${tender.tender_id}`, status) }, "Porównaj oferty")),
+  );
+}
+
+async function showImport() {
+  render(el("h1", {}, "Import ofert"), el("p", { class: "muted" }, "Ładowanie…"));
+  let pdfs, tenders;
+  try { [pdfs, tenders] = await Promise.all([callTool("list_incoming_pdfs"), callTool("list_active_tenders")]); }
+  catch (error) { render(el("h1", {}, "Import ofert"), errorBox(error), backBar()); return; }
+  const status = el("div");
+  const select = el("select", {}, tenders.map(t => el("option", { value: t.tender_id }, `${t.tender_id} – ${t.name}`)));
+  render(
+    el("h1", {}, "Import ofert"),
+    el("p", { class: "sub" }, "Claude odczyta PDF, dopasuje dostawcę i pokaże dane do potwierdzenia w rozmowie."),
+    el("label", {}, "Przetarg"),
+    tenders.length ? select : el("div", { class: "empty" }, "Brak aktywnych przetargów."),
+    el("h2", {}, "Pliki w PDF_in"),
+    pdfs.length
+      ? el("table", {}, pdfs.map(p => el("tr", {},
+          el("td", {}, p.filename), el("td", { class: "num muted" }, `${p.size_kb} KB`),
+          el("td", { class: "num" }, el("button", { class: "btn small", disabled: !tenders.length,
+            onclick: () => chat(`Zaimportuj ${p.filename} do ${select.value}`, status) }, "Importuj")))))
+      : el("div", { class: "empty" }, "Folder PDF_in jest pusty. Wrzuć do niego PDF z ofertą i odśwież."),
+    status,
+    backBar(el("span", { class: "spacer" }), el("button", { class: "btn", onclick: showImport }, "Odśwież")),
+  );
+}
+
+async function showSuppliers() {
+  render(el("h1", {}, "Dostawcy"), el("p", { class: "muted" }, "Ładowanie…"));
+  let suppliers;
+  try { suppliers = await callTool("list_suppliers"); }
+  catch (error) { render(el("h1", {}, "Dostawcy"), errorBox(error), backBar()); return; }
+  render(
+    el("h1", {}, "Dostawcy"),
+    suppliers.length
+      ? el("table", {}, el("tr", {}, el("th", {}, "ID"), el("th", {}, "Nazwa"), el("th", {}, "E-mail")),
+          suppliers.map(s => el("tr", {}, el("td", {}, s.supplier_id), el("td", {}, s.name), el("td", {}, s.email || "—"))))
+      : el("div", { class: "empty" }, "Brak dostawców. Claude doda ich przy imporcie oferty."),
+    backBar(),
+  );
+}
+
+/* ---------- saved comparison results ---------- */
+function points(value) {
+  return value === null || value === undefined ? "—" : Number(value).toLocaleString("pl-PL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function dateTime(text) { return text ? text.slice(0, 16).replace("T", " ") : "—"; }
+
+async function showResultsList() {
+  render(el("h1", {}, "Wyniki porównań"), el("p", { class: "muted" }, "Ładowanie…"));
+  let data;
+  try { data = await callTool("comparison_results", {}); }
+  catch (error) { render(el("h1", {}, "Wyniki porównań"), errorBox(error), backBar()); return; }
+  const status = el("div");
+  const tenders = data.tenders || [];
+  const saved = tenders.filter(t => t.latest).length;
+  render(
+    el("h1", {}, "Wyniki porównań"),
+    el("p", { class: "sub" }, `Zapisane wyniki: ${saved} z ${tenders.length} przetargów. Wynik zapisuje się po porównaniu i Twojej zgodzie w rozmowie.`),
+    tenders.length
+      ? el("div", { class: "scroll" }, el("table", {},
+          el("tr", {}, el("th", {}, "Przetarg"), el("th", {}, "Status"), el("th", {}, "Zwycięzca"),
+            el("th", { class: "num" }, "Punkty"), el("th", {}, "Ocenione"), el("th", {}, "Ostatni zapis"), el("th", {})),
+          tenders.map(t => {
+            const latest = t.latest;
+            return el("tr", {},
+              el("td", {}, el("b", {}, t.tender_id), el("div", { class: "muted" }, t.name)),
+              el("td", {}, el("span", { class: `chip ${t.status}` }, STATUS_LABEL[t.status] || t.status)),
+              el("td", {}, latest ? (latest.winner ? latest.winner.supplier_name : "brak pełnego rankingu") : el("span", { class: "muted" }, "brak wyników")),
+              el("td", { class: "num" }, latest && latest.winner ? points(latest.winner.total_score) : "—"),
+              el("td", {}, latest ? `${latest.ranked_count} z ${latest.offer_count}` : "—"),
+              el("td", {}, latest ? `${dateTime(latest.evaluated_at)} · v${latest.version}` : "—"),
+              el("td", { class: "num" }, latest
+                ? el("button", { class: "btn small", onclick: () => showResults(t.tender_id) }, "Wyniki")
+                : el("button", { class: "btn small", onclick: () => chat(`Porównaj oferty dla ${t.tender_id}`, status) }, "Porównaj")));
+          })))
+      : el("div", { class: "empty" }, "Brak przetargów."),
+    status,
+    backBar(),
+  );
+}
+
+async function showResults(tenderId, version) {
+  render(el("h1", {}, `${tenderId}: wyniki porównania`), el("p", { class: "muted" }, "Ładowanie…"));
+  let r;
+  try { r = await callTool("comparison_results", version ? { tender_id: tenderId, version } : { tender_id: tenderId }); }
+  catch (error) { render(el("h1", {}, tenderId), errorBox(error), backBar()); return; }
+  if (r.error) { render(el("h1", {}, tenderId), errorBox(new Error(r.error)), backBar()); return; }
+  const status = el("div");
+  const back = el("div", { class: "bar" },
+    el("button", { class: "btn", onclick: () => showTender(tenderId) }, "← Przetarg"),
+    el("button", { class: "btn", onclick: showResultsList }, "Wszystkie wyniki"),
+    el("span", { class: "spacer" }),
+    el("button", { class: "btn primary", onclick: () => chat(`Porównaj oferty dla ${tenderId}`, status) }, r.version ? "Porównaj ponownie" : "Porównaj oferty"));
+  if (!r.version) {
+    render(el("h1", {}, `${tenderId}: wyniki porównania`), el("p", { class: "sub" }, r.tender_name),
+      el("div", { class: "empty" }, "Brak zapisanych wyników. Porównaj oferty w rozmowie i zgódź się na zapis wyniku."),
+      status, back);
+    return;
+  }
+
+  const criteria = r.criteria || [];
+  const versionPicker = r.versions.length > 1
+    ? el("select", { style: "width:auto", onchange: (e) => showResults(tenderId, Number(e.target.value)) },
+        r.versions.map(v => el("option", { value: v.version, selected: v.version === r.version },
+          `Wersja ${v.version} · ${dateTime(v.evaluated_at)}${v.winner ? ` · ${v.winner.supplier_name}` : ""}`)))
+    : null;
+  const columnCount = criteria.length + 4;
+  const rows = r.offers.flatMap(o => {
+    const byKey = Object.fromEntries((o.criteria || []).map(c => [c.criterion, c]));
+    const comments = [["Mocne strony", o.strengths], ["Słabe strony", o.weaknesses], ["Ryzyka", o.risks], ["Rekomendacja", o.recommendation]]
+      .filter(([, text]) => text).map(([label, text]) => el("div", { class: "comment" }, el("b", {}, `${label}: `), text));
+    const remarks = [];
+    if (o.exclusion_reason) remarks.push(el("div", {}, `Wykluczona: ${o.exclusion_reason}`));
+    else if (o.rank === null) remarks.push(el("div", {}, `Niepełna ocena (${points(o.evaluated_weight)}% wag)`));
+    const rowClass = o.rank === 1 ? "winner" : null;
+    const main = el("tr", { class: rowClass },
+      el("td", {}, o.rank !== null ? el("span", { class: "medal" }, o.rank === 1 ? "🥇 1" : o.rank === 2 ? "🥈 2" : o.rank === 3 ? "🥉 3" : String(o.rank)) : "—"),
+      el("td", {}, el("b", {}, o.supplier_name), el("div", { class: "muted" }, `oferta ${o.offer_id}`)),
+      el("td", { class: "num" }, el("b", {}, points(o.total_score))),
+      criteria.map(c => {
+        const d = byKey[c.key];
+        if (!d || d.score === null) return el("td", { class: "num muted", title: d && d.missing_reason ? d.missing_reason : "" }, "—");
+        return el("td", { class: "num", title: d.input && d.input.source ? d.input.source : "" },
+          el("span", { class: "pts" }, points(d.weighted_points)), el("span", { class: "raw" }, `${points(d.score)} / 100`));
+      }),
+      el("td", { class: "muted" }, remarks));
+    if (!comments.length) return [main];
+    // Comments get their own full-width row so the score columns stay compact
+    main.querySelectorAll("td").forEach(cell => { cell.style.borderBottom = "0"; });
+    return [main, el("tr", { class: rowClass }, el("td", {}), el("td", { colspan: columnCount - 1 }, comments))];
+  });
+
+  render(
+    el("h1", {}, `${tenderId}: wyniki porównania`),
+    el("p", { class: "sub" }, `${r.tender_name} · zapis ${dateTime(r.evaluated_at)} · wersja ${r.version} z ${r.versions.length}`),
+    versionPicker ? el("div", { class: "bar", style: "margin:0 0 8px" }, el("span", { class: "muted" }, "Wersja:"), versionPicker) : null,
+    el("div", { class: "scroll" }, el("table", {},
+      el("tr", {}, el("th", {}, "Miejsce"), el("th", {}, "Dostawca"), el("th", { class: "num" }, "Razem"),
+        criteria.map(c => el("th", { class: "num" }, c.key, el("div", { style: "font-weight:400" }, `${points(Number(c.weight))}%`))),
+        el("th", {}, "Uwagi")),
+      rows)),
+    el("p", { class: "muted", style: "font-size:12px" }, "W kolumnach kryteriów: punkty ważone i ocena 0–100. Najedź na wartość, aby zobaczyć źródło."),
+    el("h2", {}, "Zasady oceny"),
+    el("table", {},
+      el("tr", {}, el("th", {}, "Kryterium"), el("th", { class: "num" }, "Waga"), el("th", {}, "Reguła")),
+      criteria.map(c => el("tr", {}, el("td", {}, c.key), el("td", { class: "num" }, `${points(Number(c.weight))}%`), el("td", {}, ruleText(c))))),
+    status,
+    back,
+  );
+}
+
+async function chat(text, statusNode) {
+  try {
+    await sendToChat(text);
+    statusNode.replaceChildren(el("div", { class: "msg ok" }, `Wysłano do rozmowy: „${text}”`));
+  } catch (error) {
+    statusNode.replaceChildren(errorBox(new Error(`Nie udało się wysłać do rozmowy. Wpisz ręcznie: „${text}”`)));
+  }
+}
+
+/* ---------- new tender form ---------- */
+const METHODS = {
+  lowest_price_ratio: "Cena: najniższa / cena oferty × 100",
+  manual: "Ocena według opisanej skali 0–100",
+  completeness: "Kompletność: 100 − 25 pkt za każdy brak",
+  cost_breakdown: "Rozbicie ceny: 100 pkt, ryczałt 50 pkt",
+};
+const DEFAULT_CRITERIA = () => [
+  { key: "Cena", weight: 50, method: "lowest_price_ratio", rule: "", comparison_basis: "Całkowita cena netto w PLN za całe zamówienie" },
+  { key: "Gwarancja", weight: 30, method: "manual", rule: "", comparison_basis: "" },
+  { key: "Termin dostawy", weight: 20, method: "manual", rule: "", comparison_basis: "" },
+];
+
+let draft = null;
+function newDraft() {
+  return { mode: "new", tender_id: null, name: "", description: "", opens_on: "", closes_on: "",
+    requirements: [{ key: "", value: "" }], criteria: DEFAULT_CRITERIA() };
+}
+
+function draftFromTender(t) {
+  const requirements = Object.entries(t.requirements || {})
+    .map(([key, value]) => ({ key, value: typeof value === "object" ? JSON.stringify(value) : String(value) }));
+  return {
+    mode: "edit", tender_id: t.tender_id, name: t.name || "", description: t.description || "",
+    opens_on: t.opens_on || "", closes_on: t.closes_on || "",
+    requirements: requirements.length ? requirements : [{ key: "", value: "" }],
+    criteria: criteriaRows(t.criteria).map(c => ({
+      key: c.key || "", weight: Number(c.weight), method: c.method || "manual",
+      rule: c.rule || "", comparison_basis: c.comparison_basis || "",
+    })),
+  };
+}
+
+function parseValue(text) {
+  const trimmed = text.trim();
+  const number = trimmed.replace(",", ".");
+  return /^-?\d+(\.\d+)?$/.test(number) ? Number(number) : trimmed;
+}
+
+function draftProblems(d) {
+  const problems = [];
+  if (!d.name.trim()) problems.push("Podaj nazwę przetargu.");
+  if (!d.description.trim()) problems.push("Podaj opis.");
+  if (d.opens_on && d.closes_on && d.opens_on > d.closes_on) problems.push("Data zamknięcia jest przed datą otwarcia.");
+  if (!d.requirements.some(r => r.key.trim() && r.value.trim())) problems.push("Dodaj co najmniej jedno wymaganie.");
+  if (d.requirements.some(r => !r.key.trim() !== !r.value.trim())) problems.push("Uzupełnij nazwę i wartość w każdym wierszu wymagań.");
+  for (const r of d.requirements) {
+    if (/^[\d\s.,]+$/.test(r.key.trim())) problems.push(`Wymaganie „${r.key.trim()}”: w lewej kolumnie wpisz nazwę (np. Ilość sztuk), a liczbę w kolumnie Wartość.`);
+  }
+  const reqKeys = d.requirements.map(r => r.key.trim().toLowerCase()).filter(Boolean);
+  if (new Set(reqKeys).size !== reqKeys.length) problems.push("Nazwy wymagań muszą być różne.");
+  const keys = d.criteria.map(c => c.key.trim().toLowerCase());
+  if (!d.criteria.length) problems.push("Dodaj co najmniej jedno kryterium.");
+  if (keys.some(k => !k)) problems.push("Każde kryterium musi mieć nazwę.");
+  if (new Set(keys).size !== keys.length) problems.push("Nazwy kryteriów muszą być różne.");
+  for (const c of d.criteria) {
+    const label = c.key.trim() || "bez nazwy";
+    if (!(c.weight >= 0 && c.weight <= 100)) problems.push(`Kryterium ${label}: waga musi być od 0 do 100.`);
+    if (c.method === "manual" && !c.rule.trim()) problems.push(`Kryterium ${label}: opisz, jak przyznawać punkty.`);
+    if (c.method === "lowest_price_ratio" && !c.comparison_basis.trim()) problems.push(`Kryterium ${label}: opisz wspólną podstawę porównania cen.`);
+  }
+  if (Math.abs(weightSum(d) - 100) > 1e-9) problems.push(`Suma wag musi wynosić 100% (teraz ${fmt(weightSum(d))}%).`);
+  return problems;
+}
+function weightSum(d) { return d.criteria.reduce((sum, c) => sum + (Number(c.weight) || 0), 0); }
+function fmt(n) { return Number(n.toFixed(2)).toLocaleString("pl-PL"); }
+
+function showTenderForm(keep) {
+  if (!keep || !draft) draft = newDraft();
+  const d = draft;
+  const editing = d.mode === "edit";
+  const sumNode = el("span", { class: "sum" });
+  const problemsNode = el("div");
+  const nextButton = el("button", { class: "btn primary", onclick: () => {
+    const problems = draftProblems(d);
+    if (problems.length) {
+      problemsNode.replaceChildren(el("div", { class: "msg err" }, el("ul", { style: "margin:0;padding-left:18px" }, problems.map(p => el("li", {}, p)))));
+      return;
+    }
+    showReview();
+  } }, "Dalej: podsumowanie →");
+
+  function refreshSum() {
+    const sum = weightSum(d);
+    sumNode.textContent = `Suma wag: ${fmt(sum)}%`;
+    sumNode.className = "sum " + (Math.abs(sum - 100) < 1e-9 ? "ok" : "bad");
+    problemsNode.replaceChildren();
+  }
+
+  const field = (obj, key, attrs) => el(attrs && attrs.multiline ? "textarea" : "input",
+    { ...attrs, multiline: null, value: obj[key], oninput: (e) => { obj[key] = e.target.value; problemsNode.replaceChildren(); } });
+
+  const reqBody = el("tbody");
+  function drawRequirements() {
+    reqBody.replaceChildren(...d.requirements.map((r, i) => el("tr", {},
+      el("td", {}, field(r, "key", { placeholder: "np. Ilość sztuk" })),
+      el("td", {}, field(r, "value", { placeholder: "np. 100" })),
+      el("td", {}, el("button", { class: "x", title: "Usuń", onclick: () => { d.requirements.splice(i, 1); if (!d.requirements.length) d.requirements.push({ key: "", value: "" }); drawRequirements(); } }, "×")),
+    )));
+  }
+
+  const critBox = el("div");
+  function drawCriteria() {
+    critBox.replaceChildren(...d.criteria.map((c, i) => {
+      const extra = el("div", { class: "extra" });
+      const drawExtra = () => {
+        if (c.method === "manual") extra.replaceChildren(el("label", {}, "Skala punktowa ", el("small", {}, "(jak przyznać 0–100 pkt)")),
+          field(c, "rule", { placeholder: "np. 24 mies. = 50 pkt, 36 mies. = 75 pkt, 48 mies. = 100 pkt" }));
+        else if (c.method === "lowest_price_ratio") extra.replaceChildren(el("label", {}, "Podstawa porównania cen ", el("small", {}, "(zakres, waluta, netto/brutto)")),
+          field(c, "comparison_basis", { placeholder: "np. Całkowita cena netto w PLN za całe zamówienie" }));
+        else extra.replaceChildren(el("div", { class: "muted" }, METHODS[c.method]));
+      };
+      drawExtra();
+      const weight = el("input", { type: "number", min: "0", max: "100", step: "1", value: c.weight,
+        oninput: (e) => { c.weight = e.target.value === "" ? NaN : Number(e.target.value); refreshSum(); } });
+      const method = el("select", { onchange: (e) => { c.method = e.target.value; drawExtra(); problemsNode.replaceChildren(); } },
+        Object.entries(METHODS).map(([value, label]) => el("option", { value, selected: value === c.method }, label)));
+      return el("div", { class: "crit" },
+        el("div", { class: "crit-head" },
+          field(c, "key", { placeholder: "Nazwa kryterium" }),
+          el("div", { style: "display:flex;align-items:center;gap:4px" }, weight, "%"),
+          method,
+          el("button", { class: "x", title: "Usuń kryterium", onclick: () => { d.criteria.splice(i, 1); drawCriteria(); refreshSum(); } }, "×")),
+        extra);
+    }));
+  }
+
+  drawRequirements();
+  drawCriteria();
+  refreshSum();
+  render(
+    el("h1", {}, editing ? `Edycja ${d.tender_id}` : "Nowy przetarg"),
+    el("p", { class: "sub" }, editing
+      ? "Zmień pola. Zapis nastąpi dopiero po podsumowaniu, a w notatkach przetargu zostanie ślad zmiany."
+      : "Uzupełnij pola. Zapis nastąpi dopiero po podsumowaniu."),
+    el("label", {}, "Nazwa"), field(d, "name", { placeholder: "np. Zakup 50 monitorów" }),
+    el("label", {}, "Opis"), field(d, "description", { multiline: true, placeholder: "Czego dotyczy zamówienie" }),
+    el("div", { class: "row2" },
+      el("div", {}, el("label", {}, "Data otwarcia ", el("small", {}, "(opcjonalnie)")), field(d, "opens_on", { type: "date" })),
+      el("div", {}, el("label", {}, "Data zamknięcia ", el("small", {}, "(opcjonalnie)")), field(d, "closes_on", { type: "date" }))),
+    el("h2", {}, "Wymagania"),
+    el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Nazwa wymagania"), el("th", {}, "Wartość"), el("th", {}))), reqBody),
+    el("button", { class: "link", onclick: () => { d.requirements.push({ key: "", value: "" }); drawRequirements(); } }, "+ Dodaj wymaganie"),
+    el("h2", {}, "Kryteria oceny"),
+    critBox,
+    el("div", { class: "bar" },
+      el("button", { class: "link", onclick: () => { d.criteria.push({ key: "", weight: 0, method: "manual", rule: "", comparison_basis: "" }); drawCriteria(); refreshSum(); } }, "+ Dodaj kryterium"),
+      el("span", { class: "spacer" }), sumNode),
+    problemsNode,
+    el("div", { class: "bar" },
+      el("button", { class: "btn", onclick: () => { const id = d.tender_id; draft = null; if (editing) showTender(id); else showHome(); } }, "Anuluj"),
+      el("span", { class: "spacer" }), nextButton),
+  );
+}
+
+function payload(d) {
+  const requirements = {};
+  for (const r of d.requirements) if (r.key.trim()) requirements[r.key.trim()] = parseValue(r.value);
+  const scoring = d.criteria.map(c => {
+    const row = { key: c.key.trim(), weight: Number(c.weight), method: c.method };
+    if (c.method === "manual") row.rule = c.rule.trim();
+    if (c.method === "lowest_price_ratio") row.comparison_basis = c.comparison_basis.trim();
+    return row;
+  });
+  return {
+    name: d.name.trim(), description: d.description.trim(), requirements,
+    criteria: { scoring }, opens_on: d.opens_on || null, closes_on: d.closes_on || null,
+  };
+}
+
+function showReview() {
+  const p = payload(draft);
+  const editing = draft.mode === "edit";
+  const tenderId = draft.tender_id;
+  const label = editing ? "Zapisz zmiany" : "Zapisz przetarg";
+  const status = el("div");
+  const save = el("button", { class: "btn primary", onclick: async () => {
+    save.disabled = true; save.textContent = "Zapisywanie…";
+    try {
+      if (editing) {
+        const result = await callTool("edit_tender", { tender_id: tenderId, ...p, confirmed: true });
+        if (!result || result.error || !result.updated) throw new Error((result && result.error) || "Serwer nie potwierdził zapisu.");
+        tellModel(`Użytkownik zmienił w panelu definicję przetargu ${tenderId} „${p.name}”.`);
+        draft = null;
+        showTender(tenderId, "Zmiany zapisane.");
+        return;
+      }
+      const result = await callTool("create_tender", { ...p, confirmed: true });
+      if (!result || !result.tender_id) throw new Error("Serwer nie zwrócił identyfikatora przetargu.");
+      tellModel(`Użytkownik utworzył w panelu przetarg ${result.tender_id} „${p.name}” (folder ${result.folder}).`);
+      draft = null;
+      showCreated(result, p);
+    } catch (error) {
+      status.replaceChildren(errorBox(error));
+      save.disabled = false; save.textContent = label;
+    }
+  } }, label);
+  render(
+    el("h1", {}, editing ? `Podsumowanie zmian ${tenderId}` : "Podsumowanie"),
+    el("p", { class: "sub" }, `Sprawdź dane. Kliknięcie „${label}” zapisuje je w bazie.`),
+    el("dl", { class: "review" },
+      el("dt", {}, "Nazwa"), el("dd", {}, p.name),
+      el("dt", {}, "Opis"), el("dd", {}, p.description),
+      el("dt", {}, "Okres"), el("dd", {}, `${p.opens_on || "bez daty"} → ${p.closes_on || "bez daty"}`),
+      el("dt", {}, "Wymagania"),
+      el("dd", {}, el("table", {}, Object.entries(p.requirements).map(([k, v]) => el("tr", {}, el("td", {}, k), el("td", {}, String(v)))))),
+      el("dt", {}, "Kryteria oceny"),
+      el("dd", {}, el("table", {},
+        el("tr", {}, el("th", {}, "Kryterium"), el("th", { class: "num" }, "Waga"), el("th", {}, "Reguła")),
+        p.criteria.scoring.map(c => el("tr", {}, el("td", {}, c.key), el("td", { class: "num" }, `${fmt(c.weight)}%`),
+          el("td", {}, c.method === "manual" ? c.rule : c.method === "lowest_price_ratio"
+            ? `${METHODS[c.method]} (${c.comparison_basis})` : METHODS[c.method])))))),
+    status,
+    el("div", { class: "bar" },
+      el("button", { class: "btn", onclick: () => showTenderForm(true) }, "← Popraw"),
+      el("span", { class: "spacer" }), save),
+  );
+}
+
+function showCreated(result, p) {
+  render(
+    el("h1", {}, `Utworzono przetarg ${result.tender_id}`),
+    el("div", { class: "msg ok" }, `„${p.name}” zapisany. Folder na dokumenty: ${result.folder}`),
+    el("p", { class: "sub", style: "margin-top:12px" }, "Wrzuć oferty PDF do folderu PDF_in i użyj „Import ofert”."),
+    el("div", { class: "bar" },
+      el("button", { class: "btn", onclick: showHome }, "← Panel"),
+      el("button", { class: "btn", onclick: showImport }, "Import ofert"),
+      el("span", { class: "spacer" }),
+      el("button", { class: "btn", onclick: () => showTender(result.tender_id) }, "Otwórz przetarg"),
+      el("button", { class: "btn primary", onclick: () => showTenderForm() }, "+ Kolejny przetarg")),
+  );
+}
+
+/* ---------- startup ---------- */
+function applyHostContext(ctx) {
+  if (ctx && ctx.theme) document.documentElement.dataset.theme = ctx.theme;
+}
+
+let started = false;
+function startView(data) {
+  const view = (data && data.view) || "home";
+  if (started && view === "home") return;
+  started = true;
+  if (view === "new_tender") showTenderForm();
+  else if (view === "tender" && data.tender_id) showTender(data.tender_id);
+  else if (view === "results" && data.tender_id) showResults(data.tender_id, data.version);
+  else if (view === "results_list") showResultsList();
+  else showHome();
+}
+
+bridge.on("ui/notifications/tool-result", (params) => {
+  let data = null;
+  try { data = resultData(params); } catch {}
+  startView(data);
+});
+bridge.on("ui/notifications/host-context-changed", applyHostContext);
+bridge.on("ui/resource-teardown", () => ({}));
+
+if (window.matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.dataset.theme = "dark";
+// Report the content size (not the viewport) so the host can grow or shrink the frame
+new ResizeObserver(() => {
+  const box = document.body.getBoundingClientRect();
+  bridge.notify("ui/notifications/size-changed", { width: Math.ceil(box.width), height: Math.ceil(box.height) });
+}).observe(document.body);
+
+bridge.request("ui/initialize", {
+  appInfo: { name: "procurement-panel", version: "1.0.0" },
+  appCapabilities: {},
+  protocolVersion: "2026-01-26",
+}).then((result) => {
+  applyHostContext(result && result.hostContext);
+  bridge.notify("ui/notifications/initialized", {});
+  // Fall back to the home view if the host sends no tool result
+  setTimeout(() => { if (!started) startView({ view: "home" }); }, 1500);
+}).catch((error) => render(errorBox(new Error("Nie udało się połączyć z Claude: " + error.message))));
+</script>
+</body>
+</html>

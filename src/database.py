@@ -235,7 +235,7 @@ def tender_folder(tender_id):
     return folder
 
 
-def create_tender(name, description, requirements, criteria, opens_on=None, closes_on=None):
+def validate_definition(name, description, requirements, criteria, opens_on, closes_on):
     if not name.strip() or not description.strip() or not requirements or not criteria:
         raise ValueError("Podaj nazwę, opis, wymagania i kryteria.")
     for value in (opens_on, closes_on):
@@ -243,6 +243,48 @@ def create_tender(name, description, requirements, criteria, opens_on=None, clos
             raise ValueError("Podaj datę w formacie RRRR-MM-DD.")
     if opens_on and closes_on and opens_on > closes_on:
         raise ValueError("Data zamknięcia nie może poprzedzać daty otwarcia.")
+
+
+EDITABLE_STATUSES = ("OPEN", "IN_REVIEW")
+
+
+def edit_tender(tender_id, name, description, requirements, criteria, opens_on=None, closes_on=None):
+    validate_definition(name, description, requirements, criteria, opens_on, closes_on)
+    with closing(get_connection()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT status, notes FROM Tenders WHERE tender_id = ?", (tender_id,)
+        ).fetchone()
+        if row is None:
+            return {"error": f"Nie znaleziono przetargu {tender_id}."}
+        if row["status"] not in EDITABLE_STATUSES:
+            raise ValueError(f"Przetarg ma status {row['status']}. Edytować można tylko OPEN i IN_REVIEW.")
+
+        # Leave a dated trace of the change in the tender notes
+        entry = f"[{date.today():%d-%m-%Y}] Zmieniono definicję przetargu."
+        notes = f"{row['notes']}\n\n{entry}" if row["notes"] else entry
+        conn.execute(
+            """
+            UPDATE Tenders SET name = ?, description = ?, requirements_json = ?,
+                criteria_json = ?, opens_on = ?, closes_on = ?, notes = ?
+            WHERE tender_id = ?
+            """,
+            (
+                name.strip(),
+                description.strip(),
+                json.dumps(requirements, ensure_ascii=False, allow_nan=False),
+                json.dumps(criteria, ensure_ascii=False, allow_nan=False),
+                opens_on,
+                closes_on,
+                notes,
+                tender_id,
+            ),
+        )
+    return {"tender_id": tender_id, "updated": True}
+
+
+def create_tender(name, description, requirements, criteria, opens_on=None, closes_on=None):
+    validate_definition(name, description, requirements, criteria, opens_on, closes_on)
     created_folder = None
     try:
         with closing(get_connection()) as conn, conn:

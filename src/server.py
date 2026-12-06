@@ -5,8 +5,10 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 
 if __package__:
+    from . import comparison_results as results_store
     from . import database, offer_import, offer_scoring, pdf_reader
 else:
+    import comparison_results as results_store
     import database
     import offer_import
     import offer_scoring
@@ -52,7 +54,12 @@ COMPARISON_WORKFLOW = (
     "Po zatwierdzeniu scenariusza użyj criteria_confirmed=true. Dla pytania "
     "co by było gdyby przekaż zmienioną tabelę wraz ze zweryfikowanymi danymi. "
     "Jeśli zmieniła się reguła, sprawdź ponownie wartości dla tego kryterium. "
-    "Porównaj z poprzednim wynikiem i podaj zmiany pozycji oraz punktów."
+    "Porównaj z poprzednim wynikiem i podaj zmiany pozycji oraz punktów. "
+    "Po pokazaniu rankingu z zatwierdzonymi wagami zapytaj, czy zapisać wyniki. "
+    "Po wyraźnej zgodzie wywołaj save_comparison z tymi samymi criteria i assessments "
+    "oraz confirmed=true. Możesz dodać offer_comments z mocnymi i słabymi stronami, "
+    "ryzykami i rekomendacją opartymi na dokumentach. Każdy zapis tworzy nową wersję. "
+    "Na prośbę o wyniki porównania użyj comparison_results."
 )
 UPDATE_WORKFLOW = (
     "Gdy użytkownik chce zmienić status lub dopisać notatkę, ustal dokładny rekord i "
@@ -60,7 +67,10 @@ UPDATE_WORKFLOW = (
     "Gdy intencja jest niejasna, doprecyzuj. Po wyraźnej zgodzie użyj "
     "update_tender dla przetargu lub update_offer dla oferty z confirmed=true. "
     "Możesz zapisać tylko status, tylko notatkę albo oba w jednym wywołaniu. "
-    "Podaj status i potwierdź dopisanie notatki po wyniku narzędzia."
+    "Podaj status i potwierdź dopisanie notatki po wyniku narzędzia. "
+    "Zmianę nazwy, opisu, dat, wymagań lub kryteriów zapisuj przez edit_tender "
+    "z pełnym zestawem danych po pokazaniu różnic i wyraźnej zgodzie. "
+    "Na prośbę o otwarcie przetargu użyj open_tender."
 )
 mcp = FastMCP(
     "AI Procurement Agent",
@@ -74,10 +84,51 @@ def nowy_przetarg() -> str:
     return TENDER_WORKFLOW
 
 
-@mcp.tool()
-def start_new_tender() -> str:
-    """Uruchom dialog po komendzie „Nowy przetarg”. Zwraca kroki bez zapisu."""
-    return TENDER_WORKFLOW
+# Interactive panel rendered by hosts that support MCP Apps
+PANEL_URI = "ui://procurement-agent/panel.html"
+PANEL_FILE = Path(__file__).resolve().parent / "ui" / "panel.html"
+PANEL_META = {"ui": {"resourceUri": PANEL_URI}, "ui/resourceUri": PANEL_URI}
+
+
+@mcp.resource(
+    PANEL_URI,
+    name="panel",
+    title="Panel przetargów",
+    mime_type="text/html;profile=mcp-app",
+    meta={"ui": {"prefersBorder": True}},
+)
+def panel_html() -> str:
+    """Interaktywny panel z przyciskami i formularzem nowego przetargu."""
+    return PANEL_FILE.read_text(encoding="utf-8")
+
+
+def panel_summary() -> dict:
+    tenders = database.list_all_tenders()
+    active = database.list_all_tenders(active_only=True)
+    return {
+        "tender_count": len(tenders),
+        "active_count": len(active),
+        "supplier_count": len(database.list_suppliers()),
+        "incoming_pdf_count": len(pdf_reader.list_incoming_pdfs()),
+    }
+
+
+@mcp.tool(meta=PANEL_META)
+def open_panel() -> dict:
+    """Pokaż panel z przyciskami: nowy przetarg, aktywne przetargi, import ofert, dostawcy.
+    Użyj, gdy użytkownik napisze Panel, Start, Menu lub Przetargi."""
+    return {
+        "view": "home",
+        "summary": panel_summary(),
+        "message": "Panel otwarty. Jeśli panel się nie wyświetla, obsłuż prośbę w rozmowie.",
+    }
+
+
+@mcp.tool(meta=PANEL_META)
+def start_new_tender() -> dict:
+    """Uruchom „Nowy przetarg”: pokazuje formularz w panelu. Bez zapisu.
+    Jeśli formularz się nie wyświetla, poprowadź dialog według pola instructions."""
+    return {"view": "new_tender", "instructions": TENDER_WORKFLOW}
 
 
 @mcp.tool()
@@ -128,7 +179,54 @@ def create_tender(
     """Zapisz przetarg dopiero po pokazaniu podsumowania i wyraźnej zgodzie użytkownika."""
     if not confirmed:
         return {"needs_confirmation": True}
+    if isinstance(criteria, dict) and "scoring" in criteria:
+        validate_scoring(criteria)
     return database.create_tender(name, description, requirements, criteria, opens_on, closes_on)
+
+
+@mcp.tool(meta=PANEL_META)
+def open_tender(tender_id: str) -> dict:
+    """Pokaż w panelu szczegóły przetargu z przyciskami Edytuj i Porównaj.
+    Użyj, gdy użytkownik napisze np. „Otwórz przetarg PRZ-003”."""
+    tender = database.get_tender_details(tender_id)
+    if "error" in tender:
+        return tender
+    return {"view": "tender", "tender_id": tender_id, "tender": tender,
+            "offer_count": len(database.get_tender_offers(tender_id))}
+
+
+@mcp.tool()
+def edit_tender(
+    tender_id: str,
+    name: str,
+    description: str,
+    requirements: dict,
+    criteria: dict,
+    opens_on: str | None = None,
+    closes_on: str | None = None,
+    confirmed: bool = False,
+) -> dict:
+    """Zastąp nazwę, opis, daty, wymagania i kryteria przetargu OPEN lub IN_REVIEW.
+    Przekaż pełne dane, także niezmienione pola. Tylko po podsumowaniu i wyraźnej zgodzie."""
+    if not confirmed:
+        return {"needs_confirmation": True}
+    if isinstance(criteria, dict) and "scoring" in criteria:
+        validate_scoring(criteria)
+    return database.edit_tender(tender_id, name, description, requirements, criteria, opens_on, closes_on)
+
+
+def validate_scoring(criteria):
+    # Reject a scoring table that compare_offers could never rank
+    rows = offer_scoring.stored_criteria(criteria)
+    if len({row.key for row in rows}) != len(rows):
+        raise ValueError("Każde kryterium musi mieć unikalną nazwę.")
+    if sum(row.weight for row in rows) > 100:
+        raise ValueError("Suma wag przekracza 100%.")
+    for row in rows:
+        if row.method == "manual" and not row.rule:
+            raise ValueError(f"Kryterium {row.key} wymaga opisu skali punktowej.")
+        if row.method == "lowest_price_ratio" and not row.comparison_basis:
+            raise ValueError(f"Kryterium {row.key} wymaga wspólnej podstawy porównania cen.")
 
 
 @mcp.tool()
@@ -221,6 +319,31 @@ def compare_offers(
 ) -> dict:
     """Porównaj wszystkie oferty przetargu. Opcjonalna tabela criteria przelicza scenariusz bez zapisu."""
     return offer_scoring.compare(tender_id, criteria, assessments, criteria_confirmed)
+
+
+@mcp.tool()
+def save_comparison(
+    tender_id: str,
+    criteria: list[offer_scoring.Criterion] | None = None,
+    assessments: list[offer_scoring.OfferAssessment] | None = None,
+    criteria_confirmed: bool = False,
+    offer_comments: list[results_store.OfferComment] | None = None,
+    confirmed: bool = False,
+) -> dict:
+    """Zapisz wynik porównania jako nową wersję. Serwer przelicza ranking z tych samych danych
+    co compare_offers. Tylko po pokazaniu rankingu i wyraźnej zgodzie użytkownika."""
+    if not confirmed:
+        return {"needs_confirmation": True}
+    return results_store.save(tender_id, criteria, assessments, criteria_confirmed, offer_comments)
+
+
+@mcp.tool(meta=PANEL_META)
+def comparison_results(tender_id: str | None = None, version: int | None = None) -> dict:
+    """Pokaż zapisane wyniki porównania: bez tender_id zestawienie wszystkich przetargów,
+    z tender_id tabelę rankingu (domyślnie najnowsza wersja). Otwiera panel „Wyniki porównania”."""
+    if tender_id is None:
+        return {"view": "results_list", "tenders": results_store.list_results()}
+    return {"view": "results", **results_store.get_results(tender_id, version)}
 
 
 @mcp.tool()
