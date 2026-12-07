@@ -1,6 +1,6 @@
 # AI Procurement Agent
 
-Lokalny serwer MCP do obsługi przetargów w Claude Desktop. Wymaga Pythona 3.11. Ścieżki bazy i dokumentów są liczone od położenia projektu. Na Windows użyj lokalnego katalogu umożliwiającego zmianę nazwy pliku w katalogu docelowym. Poza Windows zapis PDF wymaga systemu plików obsługującego dowiązania twarde.
+Lokalny serwer MCP do obsługi przetargów w Claude Desktop. Wymaga Pythona 3.11 lub nowszego z SQLite co najmniej 3.45. Oficjalny instalator Pythona 3.11 dla Windows zawiera SQLite 3.39, w którym `json_valid(NULL)` zwraca 0 i baza odrzuca oferty bez dodatkowych danych. Na Windows użyj Pythona 3.13 albo sprawdź wersję poleceniem `python -c "import sqlite3; print(sqlite3.sqlite_version)"`. Ścieżki bazy i dokumentów są liczone od położenia projektu. Na Windows użyj lokalnego katalogu umożliwiającego zmianę nazwy pliku w katalogu docelowym. Poza Windows zapis PDF wymaga systemu plików obsługującego dowiązania twarde.
 
 ## Instalacja w Windows
 
@@ -35,6 +35,19 @@ Lokalny serwer MCP do obsługi przetargów w Claude Desktop. Wymaga Pythona 3.11
 Po inicjalizacji nowa baza ma strukturę tabel i zero rekordów. W Claude polecenie „Pokaż aktywne przetargi” powinno zwrócić pustą listę. Po utworzeniu pierwszego przetargu sprawdź, czy powstał rekord oraz folder `tenders/PRZ-001`.
 
 Testy automatyczne tworzą dane w katalogach tymczasowych. Opcjonalne polecenie `python -B database/seed.py` wypełnia bieżącą bazę danymi demo. Uruchom je tylko wtedy, gdy chcesz wprowadzić przykładowe przetargi i dostawców. Dostawcę można dodać w rozmowie z Claude przed importem PDF.
+
+## Panel z przyciskami
+
+Claude Desktop z obsługą MCP Apps wyświetla w rozmowie interaktywny panel. Wpisz „Panel” albo „Nowy przetarg”.
+
+- **Panel startowy** (narzędzie `open_panel`) ma kafelki: Nowy przetarg, Przetargi, Import ofert i Dostawcy.
+- **Formularz nowego przetargu** (narzędzie `start_new_tender`) zawiera nazwę, opis, daty, wymagania i tabelę kryteriów z licznikiem sumy wag. Po podsumowaniu przycisk „Zapisz przetarg” wywołuje `create_tender`. Kryteria trafiają do `criteria.scoring`, więc porównanie działa od razu bez dopytywania o skale.
+- **Przetargi** pokazują listę i oferty. Przycisk „Porównaj” wysyła do rozmowy polecenie porównania.
+- **Widok przetargu** (narzędzie `open_tender`) pokazuje wymagania, kryteria i notatki. Przycisk „Edytuj” otwiera formularz z bieżącymi danymi i zapisuje je przez `edit_tender` dla przetargów `OPEN` i `IN_REVIEW`.
+- **Wyniki porównań** (narzędzie `comparison_results`) zestawiają wszystkie przetargi z ostatnim zapisanym zwycięzcą. Dla jednego przetargu pokazują ranking z punktami za każde kryterium, uwagami i zasadami oceny. Wynik zapisuje się w rozmowie przez `save_comparison` po porównaniu i Twojej zgodzie. Każdy zapis to nowa wersja, a starsze są dostępne z listy wyboru.
+- **Import ofert** pokazuje pliki z `PDF_in`. Przycisk „Importuj” wysyła polecenie importu do rozmowy, a Claude prowadzi dalej odczyt i potwierdzenie.
+
+Panel to plik `src/ui/panel.html` bez zewnętrznych skryptów. Komunikuje się z Claude przez protokół MCP Apps (`ui/initialize`, `tools/call`, `ui/message`). Jeżeli aplikacja nie wyświetla panelu, te same narzędzia zwracają instrukcje i rozmowa działa jak wcześniej.
 
 ## Nowy przetarg
 
