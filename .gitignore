@@ -7,6 +7,7 @@ database/*.db
 database/*.db-*
 database/*.sqlite*
 PDF_in/
+PDF_tests/
 tenders/
 .procurement-backups/
 claude_desktop_config.json
