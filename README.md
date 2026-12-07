@@ -4,37 +4,37 @@ Lokalny serwer MCP do obsługi przetargów w Claude Desktop. Wymaga Pythona 3.11
 
 ## Instalacja w Windows
 
-1. W Anaconda Prompt przejdź do katalogu projektu. Włącz swoje środowisko lub utwórz je poleceniem `conda create -n procurement-agent python=3.11`.
-2. Uruchom kolejno:
+Otwórz Wiersz polecenia w katalogu projektu lub kliknij dwukrotnie `INIT.bat`
+w Eksploratorze plików. Jeśli Anaconda, Miniconda lub Miniforge są już
+zainstalowane, z Wiersza polecenia uruchom:
 
-   ```bat
-   conda activate procurement-agent
-   python -m pip install -r requirements.txt
-   python -B database\init_db.py
-   python -B -m unittest discover -s tests -v
-   where python
-   ```
+```bat
+INIT.bat
+```
 
-3. W Claude Desktop otwórz **Settings → Developer → Edit Config**. Jeżeli serwer już wskazuje na ten sam plik `src/server.py`, zachowaj jego konfigurację. W innym przypadku scal poniższy wpis z bieżącym `mcpServers` i użyj ścieżki do Pythona z aktywnego środowiska.
+Skrypt odnajduje lub tworzy środowisko `procurement-agent`, sprawdza wersje
+Pythona i SQLite, instaluje wymagane pakiety oraz przygotowuje bazę i katalogi
+`PDF_in` i `tenders`. Możesz uruchamiać go ponownie z bieżącymi danymi.
 
-   ```json
-   {
-     "mcpServers": {
-       "procurement-agent": {
-         "command": "C:/ścieżka/do/anaconda3/envs/procurement-agent/python.exe",
-         "args": ["-B", "C:/AI-Procurement-Agent/src/server.py"]
-       }
-     }
-   }
-   ```
+- `INIT.bat -Test` uruchamia też testy automatyczne
+- `INIT.bat -Reset` tworzy pustą bazę i puste katalogi. Przed tym zamknij
+  Claude Desktop i pozostałe programy korzystające z bazy. Poprzednie dane
+  znajdziesz w `.procurement-backups/reset-…`
 
-4. Zamknij Claude Desktop całkowicie i uruchom ponownie. W nowej rozmowie wpisz „Pokaż aktywne przetargi”. [Instrukcja Anthropic dotycząca lokalnych serwerów MCP](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop).
+Dla niestandardowej instalacji Condy dodaj parametr `-CondaRoot` ze ścieżką
+do Condy.
+
+Skrypt wypisze gotowy wpis z lokalnymi ścieżkami. W Claude Desktop otwórz
+**Settings → Developer → Edit Config** i scal wpis z istniejącym `mcpServers`.
+Po ponownym uruchomieniu Claude sprawdź konfigurację poleceniem „Pokaż aktywne
+przetargi”. [Instrukcja Anthropic dotycząca lokalnych serwerów MCP](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop).
 
 ## Testy od pustej bazy
 
 Po inicjalizacji nowa baza ma strukturę tabel i zero rekordów. W Claude polecenie „Pokaż aktywne przetargi” powinno zwrócić pustą listę. Po utworzeniu pierwszego przetargu sprawdź, czy powstał rekord oraz folder `tenders/PRZ-001`.
 
-Testy automatyczne tworzą dane w katalogach tymczasowych. Opcjonalne polecenie `python -B database/seed.py` wypełnia bieżącą bazę danymi demo. Uruchom je tylko wtedy, gdy chcesz wprowadzić przykładowe przetargi i dostawców. Dostawcę można dodać w rozmowie z Claude przed importem PDF.
+Uruchom `INIT.bat -Test`, aby zobaczyć listę testów i podsumowanie w terminalu.
+Wynik `OK` oznacza, że wszystkie uruchomione testy przeszły. Testy automatyczne tworzą dane w katalogach tymczasowych. Opcjonalne polecenie `python -B database/seed.py` wypełnia bieżącą bazę danymi demo. Uruchom je tylko wtedy, gdy chcesz wprowadzić przykładowe przetargi i dostawców. Dostawcę można dodać w rozmowie z Claude przed importem PDF.
 
 ## Panel z przyciskami
 
