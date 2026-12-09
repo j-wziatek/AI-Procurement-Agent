@@ -217,6 +217,15 @@ def compare(tender_id, criteria=None, assessments=None, criteria_confirmed=False
     confirmed = source == "tender" or (source == "scenario" and criteria_confirmed)
 
     by_offer = validated_inputs(rules, assessments or [], {row["offer_id"] for row in offers})
+    # Excluded offers cannot contribute scores or set the reference price
+    for offer in offers:
+        offer_id = offer["offer_id"]
+        assessment = by_offer.get(offer_id)
+        reason = assessment.exclusion_reason if assessment else ""
+        if not reason and offer["status"] in ("REJECTED", "WITHDRAWN"):
+            reason = "Oferta odrzucona." if offer["status"] == "REJECTED" else "Oferta wycofana."
+        if reason:
+            by_offer[offer_id] = OfferAssessment(offer_id=offer_id, exclusion_reason=reason)
     benchmarks = price_benchmarks(selected, by_offer)
     results = [
         evaluate_offer(

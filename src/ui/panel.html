@@ -46,6 +46,7 @@
   input, textarea, select { width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line);
     background: var(--bg); color: var(--fg); font: inherit; }
   textarea { min-height: 64px; resize: vertical; }
+  .multiline-text { white-space: pre-wrap; overflow-wrap: anywhere; }
   input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   table { width: 100%; border-collapse: collapse; margin-top: 6px; }
@@ -56,6 +57,9 @@
   .crit { border: 1px solid var(--line); border-radius: 9px; padding: 10px; margin-top: 8px; background: var(--card); }
   .crit-head { display: grid; grid-template-columns: 1fr 90px 1.3fr 28px; gap: 8px; align-items: center; }
   .crit .extra { margin-top: 8px; }
+  .supplier-list { display: grid; gap: 10px; }
+  .supplier-card { border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; }
+  .supplier-card h2 { margin-top: 0; }
   .x { background: none; border: 0; color: var(--muted); font-size: 18px; line-height: 1; }
   .x:hover { color: var(--warn); }
   .sum { font-weight: 600; }
@@ -188,7 +192,7 @@ async function showHome() {
       tile("Nowy przetarg", "Formularz: nazwa, wymagania, kryteria", null, () => showTenderForm()),
       tile("Przetargi", `${s.active} aktywnych z ${s.tenders}`, s.tenders, showTenders),
       tile("Import ofert", "Pliki PDF czekające w PDF_in", s.pdfs, showImport),
-      tile("Dostawcy", "Lista dostawców w bazie", s.suppliers, showSuppliers),
+      tile("Dostawcy", "Lista dostawców w bazie", s.suppliers, () => showSuppliers()),
       tile("Wyniki porównań", "Zapisane rankingi przetargów", null, showResultsList),
     ),
   );
@@ -246,15 +250,15 @@ async function showTender(tenderId, flash) {
       `  ·  ${t.opens_on || "bez daty"} → ${t.closes_on || "bez daty"}  ·  ofert: ${offers.length}`),
     flash ? el("div", { class: "msg ok" }, flash) : null,
     el("dl", { class: "review" },
-      el("dt", {}, "Opis"), el("dd", {}, t.description || "—"),
+      el("dt", {}, "Opis"), el("dd", { class: "multiline-text" }, t.description || "—"),
       el("dt", {}, "Wymagania"),
       el("dd", {}, Object.keys(t.requirements || {}).length
-        ? el("table", {}, Object.entries(t.requirements).map(([k, v]) => el("tr", {}, el("td", {}, k), el("td", {}, typeof v === "object" ? JSON.stringify(v) : String(v)))))
+        ? el("table", {}, Object.entries(t.requirements).map(([k, v]) => el("tr", {}, el("td", {}, k), el("td", { class: "multiline-text" }, typeof v === "object" ? JSON.stringify(v) : String(v)))))
         : "—"),
       el("dt", {}, "Kryteria oceny"),
       el("dd", {}, el("table", {},
         el("tr", {}, el("th", {}, "Kryterium"), el("th", { class: "num" }, "Waga"), el("th", {}, "Reguła")),
-        rows.map(c => el("tr", {}, el("td", {}, c.key), el("td", { class: "num" }, `${fmt(Number(c.weight) || 0)}%`), el("td", {}, ruleText(c)))))),
+        rows.map(c => el("tr", {}, el("td", {}, c.key), el("td", { class: "num" }, `${fmt(Number(c.weight) || 0)}%`), el("td", { class: "multiline-text" }, ruleText(c)))))),
       t.notes ? el("dt", {}, "Notatki") : null,
       t.notes ? el("dd", { style: "white-space:pre-wrap" }, t.notes) : null),
     status,
@@ -328,16 +332,26 @@ async function showImport() {
   );
 }
 
-async function showSuppliers() {
-  render(el("h1", {}, "Dostawcy"), el("p", { class: "muted" }, "Ładowanie…"));
-  let suppliers;
-  try { suppliers = await callTool("list_suppliers"); }
-  catch (error) { render(el("h1", {}, "Dostawcy"), errorBox(error), backBar()); return; }
+async function showSuppliers(suppliers) {
+  if (!suppliers) {
+    render(el("h1", {}, "Dostawcy"), el("p", { class: "muted" }, "Ładowanie…"));
+    try { suppliers = await callTool("list_suppliers", { include_details: true }); }
+    catch (error) { render(el("h1", {}, "Dostawcy"), errorBox(error), backBar()); return; }
+  }
   render(
     el("h1", {}, "Dostawcy"),
     suppliers.length
-      ? el("table", {}, el("tr", {}, el("th", {}, "ID"), el("th", {}, "Nazwa"), el("th", {}, "E-mail")),
-          suppliers.map(s => el("tr", {}, el("td", {}, s.supplier_id), el("td", {}, s.name), el("td", {}, s.email || "—"))))
+      ? el("div", { class: "supplier-list" }, suppliers.map(s => el("section", { class: "supplier-card" },
+          el("h2", {}, s.name),
+          el("dl", { class: "review" },
+            el("dt", {}, "Osoba kontaktowa"), el("dd", {}, s.contact_name || "—"),
+            el("dt", {}, "E-mail"), el("dd", { class: "multiline-text" }, s.email || "—"),
+            el("dt", {}, "Telefon"), el("dd", {}, s.phone || "—"),
+            el("dt", {}, "Aktywne przetargi"),
+            el("dd", {}, s.active_tenders?.length
+              ? s.active_tenders.map(t => el("div", {}, `${t.tender_id} – ${t.name}`))
+              : "—"),
+            el("dt", {}, "Notatki"), el("dd", { class: "multiline-text" }, s.notes || "—")))))
       : el("div", { class: "empty" }, "Brak dostawców. Claude doda ich przy imporcie oferty."),
     backBar(),
   );
@@ -447,7 +461,7 @@ async function showResults(tenderId, version) {
     el("h2", {}, "Zasady oceny"),
     el("table", {},
       el("tr", {}, el("th", {}, "Kryterium"), el("th", { class: "num" }, "Waga"), el("th", {}, "Reguła")),
-      criteria.map(c => el("tr", {}, el("td", {}, c.key), el("td", { class: "num" }, `${points(Number(c.weight))}%`), el("td", {}, ruleText(c))))),
+      criteria.map(c => el("tr", {}, el("td", {}, c.key), el("td", { class: "num" }, `${points(Number(c.weight))}%`), el("td", { class: "multiline-text" }, ruleText(c))))),
     status,
     back,
   );
@@ -558,7 +572,7 @@ function showTenderForm(keep) {
   function drawRequirements() {
     reqBody.replaceChildren(...d.requirements.map((r, i) => el("tr", {},
       el("td", {}, field(r, "key", { placeholder: "np. Ilość sztuk" })),
-      el("td", {}, field(r, "value", { placeholder: "np. 100" })),
+      el("td", {}, field(r, "value", { multiline: true, rows: 2, "aria-label": "Wartość wymagania", placeholder: "np. 100" })),
       el("td", {}, el("button", { class: "x", title: "Usuń", onclick: () => { d.requirements.splice(i, 1); if (!d.requirements.length) d.requirements.push({ key: "", value: "" }); drawRequirements(); } }, "×")),
     )));
   }
@@ -569,9 +583,9 @@ function showTenderForm(keep) {
       const extra = el("div", { class: "extra" });
       const drawExtra = () => {
         if (c.method === "manual") extra.replaceChildren(el("label", {}, "Skala punktowa ", el("small", {}, "(jak przyznać 0–100 pkt)")),
-          field(c, "rule", { placeholder: "np. 24 mies. = 50 pkt, 36 mies. = 75 pkt, 48 mies. = 100 pkt" }));
+          field(c, "rule", { multiline: true, rows: 4, "aria-label": "Skala punktowa", placeholder: "np. 24 mies. = 50 pkt, 36 mies. = 75 pkt, 48 mies. = 100 pkt" }));
         else if (c.method === "lowest_price_ratio") extra.replaceChildren(el("label", {}, "Podstawa porównania cen ", el("small", {}, "(zakres, waluta, netto/brutto)")),
-          field(c, "comparison_basis", { placeholder: "np. Całkowita cena netto w PLN za całe zamówienie" }));
+          field(c, "comparison_basis", { multiline: true, rows: 3, "aria-label": "Podstawa porównania cen", placeholder: "np. Całkowita cena netto w PLN za całe zamówienie" }));
         else extra.replaceChildren(el("div", { class: "muted" }, METHODS[c.method]));
       };
       drawExtra();
@@ -664,15 +678,15 @@ function showReview() {
     el("p", { class: "sub" }, `Sprawdź dane. Kliknięcie „${label}” zapisuje je w bazie.`),
     el("dl", { class: "review" },
       el("dt", {}, "Nazwa"), el("dd", {}, p.name),
-      el("dt", {}, "Opis"), el("dd", {}, p.description),
+      el("dt", {}, "Opis"), el("dd", { class: "multiline-text" }, p.description),
       el("dt", {}, "Okres"), el("dd", {}, `${p.opens_on || "bez daty"} → ${p.closes_on || "bez daty"}`),
       el("dt", {}, "Wymagania"),
-      el("dd", {}, el("table", {}, Object.entries(p.requirements).map(([k, v]) => el("tr", {}, el("td", {}, k), el("td", {}, String(v)))))),
+      el("dd", {}, el("table", {}, Object.entries(p.requirements).map(([k, v]) => el("tr", {}, el("td", {}, k), el("td", { class: "multiline-text" }, String(v)))))),
       el("dt", {}, "Kryteria oceny"),
       el("dd", {}, el("table", {},
         el("tr", {}, el("th", {}, "Kryterium"), el("th", { class: "num" }, "Waga"), el("th", {}, "Reguła")),
         p.criteria.scoring.map(c => el("tr", {}, el("td", {}, c.key), el("td", { class: "num" }, `${fmt(c.weight)}%`),
-          el("td", {}, c.method === "manual" ? c.rule : c.method === "lowest_price_ratio"
+          el("td", { class: "multiline-text" }, c.method === "manual" ? c.rule : c.method === "lowest_price_ratio"
             ? `${METHODS[c.method]} (${c.comparison_basis})` : METHODS[c.method])))))),
     status,
     el("div", { class: "bar" },
@@ -706,6 +720,7 @@ function startView(data) {
   if (started && view === "home") return;
   started = true;
   if (view === "new_tender") showTenderForm();
+  else if (view === "suppliers") showSuppliers(data.suppliers);
   else if (view === "tender" && data.tender_id) showTender(data.tender_id);
   else if (view === "results" && data.tender_id) showResults(data.tender_id, data.version);
   else if (view === "results_list") showResultsList();
