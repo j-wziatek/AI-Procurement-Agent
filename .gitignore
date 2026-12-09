@@ -7,7 +7,6 @@ database/*.db
 database/*.db-*
 database/*.sqlite*
 PDF_in/
-PDF_tests/
 CLAUDE_TESTS/
 tenders/
 .procurement-backups/
