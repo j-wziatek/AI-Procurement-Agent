@@ -16,7 +16,7 @@ def get_connection():
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
-        if conn.execute("PRAGMA user_version").fetchone()[0] != 2:
+        if conn.execute("PRAGMA user_version").fetchone()[0] != 3:
             raise ValueError("Uruchom najpierw python database/init_db.py.")
         return conn
     except Exception:
@@ -24,16 +24,19 @@ def get_connection():
         raise
 
 
+ACTIVE_TENDER_FILTER = """
+    status = 'OPEN'
+    AND (opens_on IS NULL OR opens_on <= ?)
+    AND (closes_on IS NULL OR closes_on >= ?)
+"""
+
+
 def list_all_tenders(active_only=False):
     query = "SELECT tender_id, name, description, status, opens_on, closes_on FROM Tenders"
     params = ()
     if active_only:
         today = date.today().isoformat()
-        query += """
-            WHERE status = 'OPEN'
-              AND (opens_on IS NULL OR opens_on <= ?)
-              AND (closes_on IS NULL OR closes_on >= ?)
-        """
+        query += " WHERE " + ACTIVE_TENDER_FILTER
         params = (today, today)
     with closing(get_connection()) as conn:
         return [dict(row) for row in conn.execute(query + " ORDER BY tender_id", params)]
@@ -41,6 +44,15 @@ def list_all_tenders(active_only=False):
 
 TENDER_STATUSES = ("OPEN", "IN_REVIEW", "CLOSED", "CANCELLED")
 OFFER_STATUSES = ("NEW", "IN_REVIEW", "SHORTLISTED", "ACCEPTED", "REJECTED", "WITHDRAWN")
+
+
+def append_dated_note(existing, note):
+    entry = f"[{date.today():%d-%m-%Y}] {note}"
+    if not existing:
+        return entry
+    if existing == entry or existing.endswith("\n\n" + entry):
+        return existing
+    return existing + "\n\n" + entry
 
 
 def record_update(table, id_column, record_id, statuses, status, note):
@@ -66,11 +78,7 @@ def record_update(table, id_column, record_id, statuses, status, note):
         current_notes = row["notes"]
         new_status = status if status is not None else row["status"]
         if note is not None:
-            entry = f"[{date.today():%d-%m-%Y}] {note}"
-            if not current_notes:
-                current_notes = entry
-            elif current_notes != entry and not current_notes.endswith("\n\n" + entry):
-                current_notes += "\n\n" + entry
+            current_notes = append_dated_note(current_notes, note)
 
         conn.execute(
             f"UPDATE {table} SET status = ?, notes = ? WHERE {id_column} = ?",
@@ -166,12 +174,65 @@ def get_supplier_details(supplier_id):
     return dict(row) if row else {"error": f"Supplier {supplier_id} not found"}
 
 
-def list_suppliers():
-    with closing(get_connection()) as conn:
-        rows = conn.execute(
-            "SELECT supplier_id, name, email FROM Suppliers ORDER BY name, supplier_id"
+def list_suppliers(include_details=False):
+    with closing(get_connection()) as conn, conn:
+        if not include_details:
+            return [dict(row) for row in conn.execute(
+                "SELECT supplier_id, name, email FROM Suppliers ORDER BY name, supplier_id"
+            )]
+
+        conn.execute("BEGIN")
+        suppliers = {
+            row["supplier_id"]: {**dict(row), "active_tenders": []}
+            for row in conn.execute(
+                """
+                SELECT supplier_id, name, contact_name, email, phone, notes
+                FROM Suppliers ORDER BY name, supplier_id
+                """
+            )
+        }
+        today = date.today().isoformat()
+        participations = conn.execute(
+            f"""
+            SELECT DISTINCT o.supplier_id, t.tender_id, t.name
+            FROM Offers o JOIN (
+                SELECT tender_id, name FROM Tenders WHERE {ACTIVE_TENDER_FILTER}
+            ) t ON t.tender_id = o.tender_id
+            WHERE o.status NOT IN ('REJECTED', 'WITHDRAWN')
+            ORDER BY t.tender_id
+            """,
+            (today, today),
         )
-        return [dict(row) for row in rows]
+        for row in participations:
+            suppliers[row["supplier_id"]]["active_tenders"].append(
+                {"tender_id": row["tender_id"], "name": row["name"]}
+            )
+        return list(suppliers.values())
+
+
+def update_supplier(supplier_id, note=None, contact_name=None):
+    note = note.strip() if note is not None else None
+    contact_name = contact_name.strip() if contact_name is not None else None
+    if note == "" or contact_name == "":
+        raise ValueError("Notatka i nazwa osoby kontaktowej nie mogą być puste.")
+    if note is None and contact_name is None:
+        raise ValueError("Podaj notatkę lub osobę kontaktową.")
+
+    with closing(get_connection()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT notes, contact_name FROM Suppliers WHERE supplier_id = ?", (supplier_id,)
+        ).fetchone()
+        if row is None:
+            return {"error": f"Nie znaleziono dostawcy {supplier_id}."}
+        notes = append_dated_note(row["notes"], note) if note is not None else row["notes"]
+        contact = contact_name if contact_name is not None else row["contact_name"]
+        conn.execute(
+            "UPDATE Suppliers SET notes = ?, contact_name = ? WHERE supplier_id = ?",
+            (notes, contact, supplier_id),
+        )
+        return {"supplier_id": supplier_id, "notes": notes, "contact_name": contact,
+                "note_added": notes != row["notes"]}
 
 
 def create_supplier(
@@ -181,6 +242,7 @@ def create_supplier(
     website=None,
     product_categories=None,
     notes=None,
+    contact_name=None,
 ):
     name = " ".join(name.split())
     if not name:
@@ -193,6 +255,7 @@ def create_supplier(
         "website": website,
         "product_categories": product_categories,
         "notes": notes,
+        "contact_name": contact_name,
     }
     fields = {
         field: (value.strip() or None) if value is not None else None
@@ -216,8 +279,8 @@ def create_supplier(
 
         supplier_id = conn.execute(
             """
-            INSERT INTO Suppliers (name, email, phone, website, product_categories, notes)
-            VALUES (:name, :email, :phone, :website, :product_categories, :notes)
+            INSERT INTO Suppliers (name, email, phone, website, product_categories, notes, contact_name)
+            VALUES (:name, :email, :phone, :website, :product_categories, :notes, :contact_name)
             """,
             fields,
         ).lastrowid

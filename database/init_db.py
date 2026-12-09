@@ -7,7 +7,7 @@ import sqlite3
 
 DB_PATH = Path(__file__).resolve().with_name("procurement.db")
 SCHEMA_PATH = DB_PATH.with_name("schema.sql")
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def initialize(path=DB_PATH):
@@ -17,12 +17,15 @@ def initialize(path=DB_PATH):
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("BEGIN IMMEDIATE")
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        if version != SCHEMA_VERSION:
+        if version == 2:
+            conn.execute("ALTER TABLE Suppliers ADD COLUMN contact_name TEXT")
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        elif version != SCHEMA_VERSION:
             existing = conn.execute(
                 "SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1"
             ).fetchone()
             if version != 0 or existing:
-                raise ValueError("Użyj pustego pliku bazy albo istniejącej bazy w wersji 2.")
+                raise ValueError("Użyj pustej bazy albo istniejącej bazy w wersji 2 lub 3.")
 
             # Execute the schema inside the transaction already holding the write lock
             statement = ""

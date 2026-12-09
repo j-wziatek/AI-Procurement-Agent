@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS Suppliers (
     phone TEXT,
     website TEXT,
     product_categories TEXT,
-    notes TEXT
+    notes TEXT,
+    contact_name TEXT
 );
 
 -- Offers submitted by suppliers
